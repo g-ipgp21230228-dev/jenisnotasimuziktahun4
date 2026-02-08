@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Music Maestro: Head Tilt Game</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/vision_bundle.js" crossorigin="anonymous"></script>
+    <style>
+        /* --- CSS STYLING --- */
+        :root {
+            --primary: #FF6B6B; /* Cheerful Red */
+            --secondary: #4ECDC4; /* Teal */
+            --accent: #FFE66D; /* Yellow */
+            --dark: #2F2F2F;
+            --light: #F7FFF7;
+        }
+
+        body {
+            font-family: 'Comic Sans MS', 'Chalkboard SE', sans-serif;
+            background-color: var(--light);
+            background-image: radial-gradient(#ddd 1px, transparent 1px);
+            background-size: 20px 20px;
+            color: var(--dark);
+            text-align: center;
+            margin: 0;
+            padding: 20px;
+            overflow-x: hidden;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+        }
+
+        h1 { color: var(--primary); margin-bottom: 5px; }
+        p.subtitle { color: #666; margin-top: 0; }
+
+        /* Game Container */
+        #game-container {
+            position: relative;
+            background: white;
+            border: 5px solid var(--secondary);
+            border-radius: 20px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+            width: 90%;
+            max-width: 600px;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        /* Camera Feed (Mirrored) */
+        #webcam {
+            width: 150px;
+            height: 112px;
+            border-radius: 10px;
+            transform: scaleX(-1); /* Mirror effect so left is left */
+            border: 3px solid #ccc;
+            margin-bottom: 10px;
+            background: #000;
+        }
+
+        /* The Question Area */
+        #question-card {
+            margin: 20px 0;
+            padding: 20px;
+            background: var(--accent);
+            border-radius: 15px;
+            width: 80%;
+            transition: all 0.3s;
+        }
+
+        /* Music Symbols (SVG) */
+        .music-symbol {
+            height: 100px;
+            width: auto;
+            display: block;
+            margin: 0 auto 10px auto;
+            fill: var(--dark);
+        }
+
+        #label-text {
+            font-size: 2rem;
+            font-weight: bold;
+            color: var(--dark);
+        }
+
+        /* Instructions / Feedback */
+        .tilt-instructions {
+            display: flex;
+            justify-content: space-around;
+            width: 100%;
+            margin-top: 10px;
+            font-weight: bold;
+        }
+        .tilt-left { color: green; }
+        .tilt-right { color: red; }
+
+        /* Status Overlay */
+        #status-message {
+            font-size: 1.5rem;
+            min-height: 3rem;
+            margin-top: 10px;
+            font-weight: bold;
+        }
+
+        /* Explanation Box */
+        #explanation {
+            background: #eef;
+            padding: 10px;
+            border-radius: 8px;
+            margin-top: 10px;
+            display: none; /* Hidden until answered */
+        }
+
+        /* Buttons */
+        button {
+            background: var(--primary);
+            color: white;
+            border: none;
+            padding: 15px 30px;
+            font-size: 1.2rem;
+            border-radius: 50px;
+            cursor: pointer;
+            margin-top: 15px;
+            font-family: inherit;
+            box-shadow: 0 4px 0 #cc4444;
+            transition: transform 0.1s;
+        }
+        button:active { transform: translateY(4px); box-shadow: none; }
+        button:disabled { background: #ccc; box-shadow: none; cursor: not-allowed; }
+
+        #next-btn { display: none; background: var(--secondary); box-shadow: 0 4px 0 #3aa; }
+
+        /* Score */
+        #score-board {
+            position: absolute;
+            top: 10px;
+            right: 15px;
+            background: var(--primary);
+            color: white;
+            padding: 5px 15px;
+            border-radius: 15px;
+            font-weight: bold;
+        }
+
+        /* Loading Spinner */
+        #loading { font-size: 1.2rem; color: #666; }
+
+    </style>
+</head>
+<body>
+
+    <h1>🎵 Music Maestro 🎵</h1>
+    <p class="subtitle">Is the name correct? Tilt your head to decide!</p>
+
+    <div id="game-container">
+        <div id="score-board">Score: <span id="score">0</span></div>
+        
+        <video id="webcam" autoplay playsinline></video>
+        <div id="loading">Loading camera and AI...</div>
+
+        <div id="game-area" style="display:none;">
+            <div class="tilt-instructions">
+                <div class="tilt-left">⬅️ Tilt LEFT for <b>YES</b> (Correct)</div>
+                <div class="tilt-right"><b>NO</b> (Wrong) for Tilt RIGHT ➡️</div>
+            </div>
+
+            <div id="question-card">
+                <div id="symbol-container"></div>
+                <div id="label-text">?</div>
+            </div>
+
+            <div id="status-message">Get Ready...</div>
+            
+            <div id="explanation"></div>
+
+            <button id="start-btn" onclick="startGame()">Start Game</button>
+            <button id="next-btn" onclick="nextQuestion()">Next Question ➡️</button>
+        </div>
+    </div>
+
+    <script>
+        /* --- JAVASCRIPT LOGIC --- */
+
+        // 1. GAME DATA (Questions)
+        // We use SVG paths for clean, scalable music symbols without external images.
+        const svgs = {
+            semibreve: '<svg class="music-symbol" viewBox="0 0 100 100"><ellipse cx="50" cy="50" rx="30" ry="20" stroke="black" stroke-width="8" fill="white" transform="rotate(-15 50 50)"/></svg>',
+            minim: '<svg class="music-symbol" viewBox="0 0 100 100"><ellipse cx="35" cy="80" rx="15" ry="10" stroke="black" stroke-width="2" fill="white" transform="rotate(-20 35 80)"/><line x1="48" y1="80" x2="48" y2="10" stroke="black" stroke-width="6"/></svg>',
+            crotchet: '<svg class="music-symbol" viewBox="0 0 100 100"><ellipse cx="35" cy="80" rx="15" ry="10" transform="rotate(-20 35 80)" fill="black"/><line x1="48" y1="80" x2="48" y2="10" stroke="black" stroke-width="6"/></svg>',
+            quaver: '<svg class="music-symbol" viewBox="0 0 100 100"><ellipse cx="35" cy="80" rx="15" ry="10" transform="rotate(-20 35 80)" fill="black"/><line x1="48" y1="80" x2="48" y2="10" stroke="black" stroke-width="6"/><path d="M48 10 Q 75 25 75 50" stroke="black" stroke-width="6" fill="none"/></svg>',
+            semibreve_rest: '<svg class="music-symbol" viewBox="0 0 100 100"><line x1="10" y1="40" x2="90" y2="40" stroke="black" stroke-width="2"/><rect x="40" y="42" width="20" height="10" fill="black"/></svg>',
+            minim_rest: '<svg class="music-symbol" viewBox="0 0 100 100"><line x1="10" y1="60" x2="90" y2="60" stroke="black" stroke-width="2"/><rect x="40" y="50" width="20" height="10" fill="black"/></svg>',
+            crotchet_rest: '<svg class="music-symbol" viewBox="0 0 100 100"><path d="M35 20 L 65 35 L 40 50 L 60 70 C 60 70 40 80 45 90" stroke="black" stroke-width="8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+            quaver_rest: '<svg class="music-symbol" viewBox="0 0 100 100"><circle cx="35" cy="30" r="8" fill="black"/><path d="M35 30 Q 55 40 45 70" stroke="black" stroke-width="4" fill="none"/></svg>'
+        };
+
+        const questions = [
+            { id: 1, type: 'note', symbolKey: 'semibreve', label: 'Semibreve', isCorrect: true, text: "Correct! A Semibreve lasts for 4 beats." },
+            { id: 2, type: 'note', symbolKey: 'crotchet', label: 'Minim', isCorrect: false, text: "Nope! This is a Crotchet (1 beat). A Minim is white." },
+            { id: 3, type: 'rest', symbolKey: 'minim_rest', label: 'Minim Rest', isCorrect: true, text: "Yes! The Minim rest sits ON the line (looks like a hat)." },
+            { id: 4, type: 'note', symbolKey: 'quaver', label: 'Quaver', isCorrect: true, text: "Correct! The Quaver has a tail." },
+            { id: 5, type: 'rest', symbolKey: 'semibreve_rest', label: 'Crotchet Rest', isCorrect: false, text: "Wrong name! This box HANGING from the line is a Semibreve Rest." },
+            { id: 6, type: 'note', symbolKey: 'minim', label: 'Minim', isCorrect: true, text: "Correct! Minim is hollow with a stem (2 beats)." }
+        ];
+
+        // 2. STATE MANAGEMENT
+        let currentQIndex = 0;
+        let score = 0;
+        let isGameActive = false;
+        let waitingForTilt = false;
+        let faceLandmarker;
+        let lastVideoTime = -1;
+
+        const video = document.getElementById("webcam");
+        const statusMsg = document.getElementById("status-message");
+        const nextBtn = document.getElementById("next-btn");
+        const startBtn = document.getElementById("start-btn");
+        const explanationDiv = document.getElementById("explanation");
+
+        // 3. SETUP MEDIAPIPE (AI)
+        async function setupMediaPipe() {
+            const vision = await FilesetResolver.forVisionTasks(
+                "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.0/wasm"
+            );
+            faceLandmarker = await FaceLandmarker.createFromOptions(vision, {
+                baseOptions: {
+                    modelAssetPath: `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`,
+                    delegate: "GPU"
+                },
+                outputFaceBlendshapes: true,
+                runningMode: "VIDEO",
+                numFaces: 1
+            });
+            startWebcam();
+        }
+
+        function startWebcam() {
+            navigator.mediaDevices.getUserMedia({ video: true }).then((stream) => {
+                video.srcObject = stream;
+                video.addEventListener("loadeddata", () => {
+                    document.getElementById("loading").style.display = "none";
+                    document.getElementById("game-area").style.display = "block";
+                    predictWebcam();
+                });
+            });
+        }
+
+        // 4. MAIN PREDICTION LOOP
+        async function predictWebcam() {
+            if (video.currentTime !== lastVideoTime) {
+                lastVideoTime = video.currentTime;
+                const results = faceLandmarker.detectForVideo(video, performance.now());
+                
+                if (results.faceLandmarks.length > 0 && waitingForTilt) {
+                    const landmarks = results.faceLandmarks[0];
+                    checkHeadTilt(landmarks);
+                }
+            }
+            requestAnimationFrame(predictWebcam);
+        }
+
+        // 5. DETECT TILT
+        function checkHeadTilt(landmarks) {
+            // Index 133 is roughly left inner eye, 362 is right inner eye (or use ears if simpler)
+            // Let's use simple cheek/ear landmarks for stability.
+            // Left Ear/Cheek area ~ 234. Right Ear/Cheek area ~ 454.
+            const leftPoint = landmarks[234]; 
+            const rightPoint = landmarks[454];
+
+            // Calculate difference in Y (Height)
+            // Note: In webcam, Y increases downwards.
+            const yDiff = leftPoint.y - rightPoint.y;
+            const xDiff = rightPoint.x - leftPoint.x; 
+
+            // Calculate angle roughly
+            const angle = Math.atan2(yDiff, xDiff) * (180 / Math.PI);
+            
+            // Thresholds for tilt (e.g., 20 degrees)
+            // Because webcam is mirrored in CSS (transform: scaleX(-1)), 
+            // "Visual Left" (User tilts head to their left shoulder) -> Camera sees left side go down.
+            
+            if (angle > 15) {
+                handleAnswer("RIGHT"); // User tilted to THEIR Right (Screen Right)
+            } else if (angle < -15) {
+                handleAnswer("LEFT"); // User tilted to THEIR Left (Screen Left)
+            }
+        }
+
+        // 6. GAMEPLAY LOGIC
+        function startGame() {
+            score = 0;
+            currentQIndex = 0;
+            document.getElementById("score").innerText = score;
+            startBtn.style.display = "none";
+            isGameActive = true;
+            loadQuestion();
+        }
+
+        function loadQuestion() {
+            if (currentQIndex >= questions.length) {
+                endGame();
+                return;
+            }
+            const q = questions[currentQIndex];
+            
+            // Update UI
+            document.getElementById("symbol-container").innerHTML = svgs[q.symbolKey];
+            document.getElementById("label-text").innerText = q.label;
+            
+            // Reset state
+            statusMsg.innerText = "Is this correct? Tilt your head!";
+            statusMsg.style.color = "var(--dark)";
+            explanationDiv.style.display = "none";
+            nextBtn.style.display = "none";
+            
+            // Add a small delay so user doesn't accidentally trigger immediately
+            setTimeout(() => { waitingForTilt = true; }, 1000);
+        }
+
+        function handleAnswer(tiltDirection) {
+            waitingForTilt = false; // Stop checking
+            const q = questions[currentQIndex];
+            
+            // Logic: 
+            // Tilt LEFT = "YES/Correct"
+            // Tilt RIGHT = "NO/Wrong"
+            
+            let playerSaidYes = (tiltDirection === "LEFT");
+            let isAnswerCorrect = (playerSaidYes === q.isCorrect);
+
+            if (isAnswerCorrect) {
+                statusMsg.innerText = "🎉 Correct! Well done! 🎉";
+                statusMsg.style.color = "green";
+                score++;
+                document.getElementById("score").innerText = score;
+            } else {
+                statusMsg.innerText = "❌ Oops! Not quite.";
+                statusMsg.style.color = "red";
+            }
+
+            // Show explanation
+            explanationDiv.innerText = q.text;
+            explanationDiv.style.display = "block";
+            
+            nextBtn.style.display = "inline-block";
+        }
+
+        function nextQuestion() {
+            currentQIndex++;
+            loadQuestion();
+        }
+
+        function endGame() {
+            statusMsg.innerText = `Game Over! Final Score: ${score}/${questions.length}`;
+            explanationDiv.style.display = "none";
+            document.getElementById("symbol-container").innerHTML = "🎵";
+            document.getElementById("label-text").innerText = "Good Job!";
+            nextBtn.style.display = "none";
+            startBtn.innerText = "Play Again";
+            startBtn.style.display = "inline-block";
+        }
+
+        // Initialize
+        import { FilesetResolver, FaceLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.0/vision_bundle.js";
+        window.onload = setupMediaPipe;
+
+    </script>
+</body>
+</html>
